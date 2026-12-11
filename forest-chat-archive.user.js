@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         잠든숲 채팅 기록
 // @namespace    forest-chat-archive
-// @version      0.15.0
+// @version      0.15.1
 // @description  잠든숲의 지역·전체·동행 채팅을 저장하고, 고른 줄을 잠든숲 로그 공방으로 보내 꾸밀 수 있게 합니다.
 // @match        https://charisioo.com/*
 // @updateURL    https://pengun-2024.github.io/forest-log-studio/forest-chat-archive.user.js
@@ -258,7 +258,7 @@
             <input id="studio-url" type="url" placeholder="https://아이디.github.io/forest-log-studio/" spellcheck="false">
             <button id="studio-url-save">저장</button>
           </div>
-          <small>‘로그 공방에서 꾸미기’를 누르면 이 주소를 새 탭으로 열고 고른 줄을 바로 넘겨 줘요.</small>
+          <small>‘로그 공방에서 꾸미기’를 누르면 편집용 파일을 받고 이 주소를 새 탭으로 열어요.</small>
         </div>
         <div class="manage-group">
           <div class="row">
@@ -1769,6 +1769,7 @@
     }
   }
 
+  // 편집용 파일을 내려받고, 로그 공방을 새 탭으로 열어요. 받은 파일을 로그 공방 화면에 끌어다 놓으면 돼요.
   function openInStudio() {
     if (sendingToStudio || !selected.size) return;
     const url = studioUrl();
@@ -1778,47 +1779,26 @@
     }
     const scope = character();
     const entries = orderedSelection();
+    const target = new URL(url.href);
+    target.hash = 'from-archive';
     // 팝업 차단을 피하려고 버튼을 누른 순간 바로 탭을 열어요.
-    const win = window.open(url.href, '_blank');
-    if (!win) {
-      ui('feedback').textContent = '새 탭이 막혔어요. 브라우저에서 이 사이트의 팝업을 허용해 주세요.';
-      return;
-    }
+    const win = window.open(target.href, '_blank');
+    if (win) win.opener = null;
     sendingToStudio = true;
     updateSelection();
-    ui('feedback').textContent = '로그 공방으로 보내는 중…';
-    let project = null;
-    let ready = false;
-    let sent = false;
-    const finish = (message) => {
-      clearTimeout(timeout);
-      window.removeEventListener('message', onMessage);
+    ui('feedback').textContent = '편집용 파일을 만드는 중…';
+    buildProject(scope, entries).then((project) => {
+      if (character() !== scope) return;
+      downloadBlob(new Blob([JSON.stringify(project)], { type: 'application/json' }), exportFilename() + '.forest.json');
+      ui('feedback').textContent = entries.length.toLocaleString('ko-KR') + '줄을 편집용 파일로 받았어요. '
+        + (win ? '새로 열린 로그 공방 화면에 받은 .forest.json 파일을 끌어다 놓아 주세요.'
+          : '새 탭이 막혔어요. 로그 공방(' + url.href + ')을 직접 열고 받은 파일을 끌어다 놓아 주세요.');
+    }).catch((error) => {
+      console.warn('[잠든숲 채팅 기록] 편집 파일 저장 실패', error);
+      ui('feedback').textContent = '편집용 파일을 만들지 못했어요.';
+    }).finally(() => {
       sendingToStudio = false;
       updateSelection();
-      ui('feedback').textContent = message;
-    };
-    const send = () => {
-      if (sent || !ready || !project) return;
-      sent = true;
-      win.postMessage({ type: 'forest-studio:project', project }, url.origin);
-    };
-    function onMessage(event) {
-      if (event.origin !== url.origin || event.source !== win) return;
-      if (event.data?.type === 'forest-studio:ready') {
-        ready = true;
-        send();
-      } else if (event.data?.type === 'forest-studio:received') {
-        finish(entries.length.toLocaleString('ko-KR') + '줄을 로그 공방으로 보냈어요.');
-      }
-    }
-    const timeout = setTimeout(() => finish('로그 공방이 응답하지 않았어요. ‘편집용 파일’로 받아서 로그 공방에 끌어다 놓아 주세요.'), 25_000);
-    window.addEventListener('message', onMessage);
-    buildProject(scope, entries).then((value) => {
-      project = value;
-      send();
-    }).catch((error) => {
-      console.warn('[잠든숲 채팅 기록] 로그 공방 전송 준비 실패', error);
-      finish('보낼 내용을 준비하지 못했어요.');
     });
   }
 
